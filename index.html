@@ -26,15 +26,30 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-u
 #start h1{font-size:34px;margin:0 0 8px}#start p{max-width:30em;margin:0 auto 18px;opacity:.9}
 #start button{font:600 20px system-ui;border:0;border-radius:14px;padding:16px 28px;background:var(--acc);color:#1b1600}
 #msg{margin-top:14px;font-size:15px;opacity:.9}
+.top button.go{background:var(--good);font-weight:600}
+#count{position:fixed;left:0;right:0;top:38%;text-align:center;font:800 110px/1 system-ui;text-shadow:0 4px 24px #000;pointer-events:none}
+#count.small{top:calc(env(safe-area-inset-top) + 64px);font-size:44px;color:var(--acc)}
+#sum{position:fixed;inset:0;overflow:auto;background:#0b1512f5;padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 18px)}
+#sum .wrap{max-width:560px;margin:0 auto}
+#sum .big{font:800 76px/1 system-ui;color:var(--acc)}#sum .big small{font-size:24px;color:#fff9}
+#sum h2{margin:8px 0 2px;font-size:22px}#sum .sub{margin:0 0 10px;color:#fffb;font-size:15px}
+#sum .it{background:#ffffff12;border-radius:12px;padding:10px 12px;margin:8px 0;border-left:6px solid #888}
+#sum .hd{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:17px}
+#sum .chip{font-size:13px;border-radius:999px;padding:2px 10px;white-space:nowrap;color:#fff}
+#sum .chip.good{background:var(--good)}#sum .chip.warn{background:var(--warn)}#sum .chip.bad{background:var(--bad)}#sum .chip.na{background:#777}
+#sum .v{font-size:15px;color:#fffc}#sum .tip{margin:4px 0 0;font-size:15px}
+#sum .btns{display:flex;gap:10px;margin-top:14px}#sum .btns button{flex:1;font:600 17px system-ui;min-height:50px;border:0;border-radius:12px;background:var(--acc);color:#1b1600}#sum .btns button+button{background:#ffffff26;color:#fff}
 </style></head><body>
 <div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="cv"></canvas></div>
 
 <div class="top">
-  <button id="mHit" class="on">ท่าตี</button><button id="mDef">ท่ารับ</button>
+  <button id="test" class="go">▶ ทดสอบ 10 วิ</button><button id="mHit" class="on">ท่าตี</button><button id="mDef">ท่ารับ</button>
   <button id="hand">มือขวา</button><button id="flip">สลับกล้อง</button><button id="voice" class="on">เสียง: เปิด</button>
   <label>คลิป<input id="file" type="file" accept="video/*"></label>
 </div>
 <div id="panel"></div>
+<div id="count" hidden></div>
+<div id="sum" hidden></div>
 
 <div id="start"><div>
   <h1>โค้ชแบดสด</h1>
@@ -59,6 +74,22 @@ const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 function ang(f,a,b,c){const A=f.k[a],B=f.k[b],C=f.k[c],u=[A[0]-B[0],A[1]-B[1]],v=[C[0]-B[0],C[1]-B[1]];const d=Math.hypot(...u)*Math.hypot(...v)||1;return Math.acos(Math.max(-1,Math.min(1,(u[0]*v[0]+u[1]*v[1])/d)))*180/Math.PI}
 const pct=(a,p)=>{const s=a.filter(Number.isFinite).sort((x,y)=>x-y);return s.length?s[Math.min(s.length-1,Math.round(p*(s.length-1)))]:NaN};
 const st=(v,g,w,hi)=>!Number.isFinite(v)?'warn':hi?(v>=g?'good':v>=w?'warn':'bad'):(v<=g?'good':v<=w?'warn':'bad');
+
+/* ---------- grading specs (same thresholds as the Python analyzer) ---------- */
+const HIT=[
+ {k:'reach',th:'จุดกระทบสูงพอ',g:.75,w:.55,hi:1,f:v=>`${(v*100).toFixed(0)}% ของแขน`,tg:'≥ 75%',tip:'เอื้อมตีให้สูงขึ้น แขนเหยียดขึ้นเหนือหัว เยื้องหน้าเล็กน้อย (ราว 12–1 นาฬิกา)',say:'เอื้อมตีให้สูงขึ้น'},
+ {k:'elbC',th:'แขนเหยียดตอนกระทบ',g:150,w:130,hi:1,f:v=>`ศอก ${v.toFixed(0)}°`,tg:'≥ 150°',tip:'เหยียดศอกให้สุดตอนกระทบ ถ้ายังงอ จุดกระทบจะต่ำและแรงหาย',say:'เหยียดแขนให้สุด'},
+ {k:'ext',th:'เหยียดขึ้นบน ไม่ดันไปข้างหน้า',g:.7,w:.45,hi:1,f:v=>`${(v*100).toFixed(0)}%`,tg:'≥ 70%',tip:'ให้แขนตรงสุดตอนไม้อยู่เหนือหัว ไม่ใช่ตอนยื่นไปข้างหน้าระดับไหล่',say:'เหยียดขึ้นบน อย่าดันไปข้างหน้า'},
+ {k:'drop',th:'ศอกตอนเตรียมตี',g:12,w:25,hi:0,f:v=>v>=0?`ต่ำกว่าไหล่ ${v.toFixed(0)}°`:`สูงกว่าไหล่ ${(-v).toFixed(0)}°`,tg:'ต่ำกว่าไหล่ไม่เกิน 12°',tip:'ยกศอกข้างถือไม้ให้อยู่ราวระดับไหล่ตั้งแต่ท่าเตรียม แล้วให้ศอกนำขึ้นก่อน',say:'ยกศอกขึ้นตอนเตรียม'},
+ {k:'knee',th:'ย่อเข่าขาหลัง',g:150,w:165,hi:0,f:v=>`${v.toFixed(0)}°`,tg:'≤ 150°',tip:'ย่อเข่าขาหลังและทิ้งน้ำหนักไว้ก่อนสวิง เพื่อส่งแรงจากขา',say:'ย่อเข่าหลัง'},
+ {k:'low',th:'ส่งไม้หลังตี',g:.9,w:.4,hi:1,f:v=>v>=.9?'ถึงสะโพก':v>=.4?'แค่ระดับอก':'แขนค้าง',tg:'ไหลลงถึงสะโพกอีกข้าง',tip:'หลังกระทบปล่อยไม้ไหลลงข้ามตัวไปทางสะโพกอีกข้าง อย่าหยุดแขนค้าง',say:'ส่งไม้ลงให้สุด'},
+ {k:'step',th:'ก้าวเท้าตาม',g:.35,w:.2,hi:1,f:v=>`${(v*100).toFixed(0)}% ของขา`,tg:'≥ 35%',tip:'หลังตีให้เท้าข้างถือไม้ก้าวหรือเตะสลับมาข้างหน้า ถ่ายน้ำหนักไปด้านหน้า',say:'ก้าวเท้าตาม'}];
+const DEF=[
+ {k:'knee',th:'ย่อเข่า',g:150,w:162,hi:0,f:v=>`${v.toFixed(0)}°`,tg:'≤ 150°',tip:'ย่อเข่าลง ลดสะโพกต่ำ ลงน้ำหนักที่ปลายเท้า พร้อมพุ่งได้ทุกทิศ',say:'ย่อเข่า'},
+ {k:'hand',th:'ตำแหน่งไม้ตอนรอ',g:.25,w:0,hi:1,f:v=>v>=.25?'ข้างหน้า เอว–อก':v>=0?'ระดับสะโพก':'ห้อยต่ำ',tg:'ข้างหน้าตัว ระดับเอว–อก',tip:'ยกไม้มาไว้ข้างหน้าระดับเอว ศอกงอเล็กน้อย หัวไม้ชี้ขึ้น (แอปไม่เห็นหัวไม้ ต้องเช็กเอง)',say:'ยกไม้ขึ้น'},
+ {k:'swing',th:'วงสวิงกระชับ',g:145,w:160,hi:0,f:v=>`ศอก ${v.toFixed(0)}°`,tg:'≤ 145° (ศอกงอไว้)',tip:'ใช้วงสั้น ศอกงอ ส่งแรงด้วยข้อมือ แขนท่อนล่าง และนิ้ว จะกลับมารับลูกถัดไปทัน',say:'วงสวิงสั้นลง'},
+ {k:'width',th:'ความกว้างเท้า',g:1.3,w:1.05,hi:1,f:v=>`${v.toFixed(1)}× ไหล่`,tg:'≥ 1.3× ไหล่',tip:'แยกเท้ากว้างกว่าไหล่เล็กน้อย ฐานมั่นคง ก้าวออกได้ทั้งสองข้าง',say:'แยกเท้ากว้างขึ้น'}];
+const grade=(sp,v)=>({...sp,v,s:Number.isFinite(v)?st(v,sp.g,sp.w,sp.hi):'na',val:Number.isFinite(v)?sp.f(v):'ไม่มีข้อมูล'});
 
 /* ---------- coach ---------- */
 const C={buf:[],scales:null,lastScale:0,pending:null,lastRep:-9,card:null,cardUntil:0,reps:0};
@@ -109,23 +140,70 @@ function updateHit(now){
   const aft=win(c.t+.01,c.t+1);const low=Math.max(...aft.map(g=>(P(g,I.W)[1]-P(g,I.S)[1])/s.torso),-9);
   const step=Math.max(0,...aft.map(g=>dist(P(g,I.A),P(c,I.A))/s.leg));
   const r=reach(c),ec=elb(c),ex=reach(ext);
-  const items=[
-    {th:'จุดกระทบสูง',val:`${(r*100).toFixed(0)}%`,s:st(r,.75,.55,1),say:'เอื้อมตีให้สูงขึ้น'},
-    {th:'ศอกตอนกระทบ',val:`${ec.toFixed(0)}°`,s:st(ec,150,130,1),say:'เหยียดแขนให้สุด'},
-    {th:'เหยียดสุดเหนือหัว',val:`${(ex*100).toFixed(0)}%`,s:st(ex,.7,.45,1),say:'เหยียดขึ้นบน อย่าดันไปข้างหน้า'},
-    {th:'ศอกตอนเตรียม',val:`${drop.toFixed(0)}° ใต้ไหล่`,s:st(drop,12,25,0),say:'ยกศอกขึ้นตอนเตรียม'},
-    {th:'ย่อเข่าหลัง',val:`${knee.toFixed(0)}°`,s:st(knee,150,165,0),say:'ย่อเข่าหลัง'},
-    {th:'ส่งไม้หลังตี',val:low>=.9?'ถึงสะโพก':low>=.4?'ระดับอก':'ค้าง',s:st(low,.9,.4,1),say:'ส่งไม้ลงให้สุด'},
-    {th:'ก้าวเท้าตาม',val:`${(step*100).toFixed(0)}%`,s:st(step,.35,.2,1),say:'ก้าวเท้าตาม'}];
+  const vals={reach:r,elbC:ec,ext:ex,drop,knee,low,step};if(T.phase==='rec')T.reps.push(vals);
+  const items=HIT.map(sp=>grade(sp,vals[sp.k]));
   C.card=items;C.cardUntil=now+3.5;
   const worst=items.find(i=>i.s==='bad')||items.find(i=>i.s==='warn');
   speak(worst?worst.say:'ดีมาก',true);
 }
 
+/* ---------- 10-second test ---------- */
+const T={phase:null,t0:0,frames:[],reps:[],timer:0};
+const med=a=>pct(a,.5);
+function showCount(txt,small){const c=$('#count');c.hidden=false;c.textContent=txt;c.classList.toggle('small',!!small)}
+function cancelTest(){clearTimeout(T.timer);T.phase=null;$('#count').hidden=true}
+function startTest(){
+  if(!landmarker||!S.running)return;cancelTest();$('#sum').hidden=true;T.frames=[];T.reps=[];T.phase='count';
+  const words=['หนึ่ง','สอง','สาม'];let n=3;
+  const tick=()=>{if(T.phase!=='count')return;
+    if(n>0){showCount(n);speak(words[n-1],true);n--;T.timer=setTimeout(tick,1000)}
+    else{showCount('เริ่ม!');speak('เริ่ม',true);T.phase='rec';T.t0=performance.now()/1000;C.reps=0;C.pending=null;C.lastRep=-9;T.timer=setTimeout(()=>{if(T.phase==='rec')showCount('10',true)},600)}};
+  tick();
+}
+function testTick(now){
+  if(T.phase!=='rec')return;const el=now-T.t0;
+  if(C.buf.length)T.frames.push(C.buf[C.buf.length-1]);
+  if(el<10){if(el>.6)showCount(String(Math.ceil(10-el)),true);return}
+  if(S.mode==='hit'&&C.pending&&el<11.3){showCount('รอผล…',true);return}
+  finishTest();
+}
+function summarize(){
+  if(S.mode==='hit'){if(!T.reps.length)return null;return HIT.map(sp=>grade(sp,med(T.reps.map(r=>r[sp.k]))))}
+  const F=T.frames.filter((f,i,a)=>i===0||f!==a[i-1]);if(F.length<10||!C.scales)return null;
+  const I=SIDE[S.hand],s=C.scales,elb=f=>ang(f,I.S,I.E,I.W);
+  const spd=F.map((f,i)=>i?dist(P(f,I.W),P(F[i-1],I.W))/s.arm/Math.max(.001,f.t-F[i-1].t):NaN);
+  const still=F.filter((f,i)=>spd[i]<.8),move=F.filter((f,i)=>spd[i]>2);
+  const vals={knee:med(F.map(f=>(ang(f,23,25,27)+ang(f,24,26,28))/2)),
+    hand:med((still.length>5?still:F).map(f=>(mid(f,23,24)[1]-P(f,I.W)[1])/s.torso)),
+    swing:move.length>3?pct(move.map(elb),.9):NaN,
+    width:med(F.map(f=>dist(P(f,27),P(f,28))/(dist(P(f,11),P(f,12))||1)))};
+  return DEF.map(sp=>grade(sp,vals[sp.k]));
+}
+function finishTest(){
+  T.phase=null;$('#count').hidden=true;const items=summarize();const lab={good:'ดี',warn:'ควรปรับ',bad:'ต้องแก้',na:'ไม่มีข้อมูล'};
+  let html;
+  if(!items){html=`<div class="wrap"><h2>ยังให้คะแนนไม่ได้</h2><p class="sub">${S.mode==='hit'?'ไม่พบการตีเหนือหัวใน 10 วินาที ตั้งกล้องด้านข้าง ให้เห็นทั้งตัวและแขน แล้วตีให้ครบวง':'จับท่าทางได้น้อยเกินไป ถอยให้เห็นทั้งตัวในกล้อง'}</p><div class="btns"><button id="again">ทดสอบอีกครั้ง</button><button id="close">กลับไปโหมดสด</button></div></div>`;speak('ยังให้คะแนนไม่ได้ ลองใหม่อีกครั้ง',true)}
+  else{
+    const g=items.filter(i=>i.s!=='na'),sc={good:1,warn:.5,bad:0},score=g.length?Math.round(g.reduce((a,i)=>a+sc[i.s],0)/g.length*100):0;
+    const ord={bad:0,warn:1,good:2,na:3},sorted=[...items].sort((a,b)=>ord[a.s]-ord[b.s]);
+    const fix=items.filter(i=>i.s==='bad'),adj=items.filter(i=>i.s==='warn');
+    let prev=null;try{const h=JSON.parse(localStorage.getItem('bc-hist')||'{}');prev=h[S.mode];h[S.mode]=score;localStorage.setItem('bc-hist',JSON.stringify(h))}catch(e){}
+    const head=fix.length?`ต้องแก้ ${fix.length} จุด${adj.length?` · ควรปรับ ${adj.length} จุด`:''}`:adj.length?`ควรปรับ ${adj.length} จุด`:'ผ่านทุกข้อ';
+    const sub=`${S.mode==='hit'?`ท่าตี · ตีได้ ${T.reps.length} ครั้ง (ค่ากลางของทุกครั้ง)`:'ท่ารับ · ประเมินจาก 10 วินาที'}${Number.isFinite(prev)?` · ครั้งก่อน ${prev}`:''}`;
+    html=`<div class="wrap"><div class="big">${score}<small> / 100</small></div><h2>${head}</h2><p class="sub">${sub}</p>`+
+      sorted.map(i=>`<div class="it ${i.s}"><div class="hd"><b>${esc(i.th)}</b><span class="chip ${i.s}">${lab[i.s]}</span></div><div class="v">${esc(i.val)} · เป้า ${esc(i.tg)}</div>${i.s==='bad'||i.s==='warn'?`<p class="tip">${esc(i.tip)}</p>`:''}</div>`).join('')+
+      `<div class="btns"><button id="again">ทดสอบอีกครั้ง</button><button id="close">กลับไปโหมดสด</button></div></div>`;
+    const top=[...fix,...adj].slice(0,2).map(i=>i.say);
+    speak(`ได้ ${score} คะแนน. `+(top.length?`สิ่งที่ต้องปรับ ${top.join(' และ ')}`:'ผ่านทุกข้อ ดีมาก'),true);
+  }
+  const box=$('#sum');box.innerHTML=html;box.hidden=false;box.scrollTop=0;
+  $('#again').onclick=startTest;$('#close').onclick=()=>{box.hidden=true};
+}
+
 /* ---------- voice ---------- */
 let lastSay=0,badSince={};
 function speak(text,force){if(!S.voice||!('speechSynthesis' in window))return;const t=performance.now();if(!force&&t-lastSay<3000)return;lastSay=t;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='th-TH';u.rate=1.1;speechSynthesis.speak(u)}
-function voiceLive(rows,now){if(S.mode!=='def')return;for(const r of rows){if(r.s==='bad'&&r.say){badSince[r.say]??=now;if(now-badSince[r.say]>1.5){speak(r.say);badSince[r.say]=now}}else if(r.say)delete badSince[r.say]}}
+function voiceLive(rows,now){if(S.mode!=='def'||T.phase==='count'||!$('#sum').hidden)return;for(const r of rows){if(r.s==='bad'&&r.say){badSince[r.say]??=now;if(now-badSince[r.say]>1.5){speak(r.say);badSince[r.say]=now}}else if(r.say)delete badSince[r.say]}}
 
 /* ---------- UI ---------- */
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -168,6 +246,7 @@ function loop(){
     const k=r.landmarks[0].map(p=>[p.x*W,p.y*H]);
     push(now,k,r.landmarks[0].map(p=>p.visibility??1));drawSkel(C.buf[C.buf.length-1]);updateHit(now);
   }
+  testTick(now);
   panel(now);
 }
 $('#go').onclick=async()=>{
@@ -180,8 +259,8 @@ $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;speak(' ',t
   if(S.stream){S.stream.getTracks().forEach(t=>t.stop());S.stream=null}
   $('#stage').classList.remove('mirror');vid.srcObject=null;vid.src=URL.createObjectURL(f);vid.loop=true;await vid.play().catch(()=>{});
   resetCoach();$('#start').hidden=true;if(!S.running){S.running=true;loop()}};
-const setMode=m=>{S.mode=m;$('#mHit').classList.toggle('on',m==='hit');$('#mDef').classList.toggle('on',m==='def');C.card=null;C.pending=null};
-$('#mHit').onclick=()=>setMode('hit');$('#mDef').onclick=()=>setMode('def');
+const setMode=m=>{cancelTest();S.mode=m;$('#mHit').classList.toggle('on',m==='hit');$('#mDef').classList.toggle('on',m==='def');C.card=null;C.pending=null};
+$('#test').onclick=startTest;$('#mHit').onclick=()=>setMode('hit');$('#mDef').onclick=()=>setMode('def');
 $('#hand').onclick=()=>{S.hand=S.hand==='R'?'L':'R';$('#hand').textContent=S.hand==='R'?'มือขวา':'มือซ้าย';scales()};
 $('#flip').onclick=async()=>{S.facing=S.facing==='user'?'environment':'user';if(S.stream)await startCamera().catch(()=>{})};
 $('#voice').onclick=()=>{S.voice=!S.voice;$('#voice').classList.toggle('on',S.voice);$('#voice').textContent=S.voice?'เสียง: เปิด':'เสียง: ปิด';if(S.voice)speak('เปิดเสียงแล้ว',true)};
