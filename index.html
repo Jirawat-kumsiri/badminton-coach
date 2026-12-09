@@ -7,9 +7,11 @@
 :root{--court:#0f6b4f;--acc:#ffd23f;--good:#1f9d61;--warn:#e09400;--bad:#d64535}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,"Noto Sans Thai",sans-serif;overflow:hidden}
-#stage{position:fixed;inset:0;display:grid;place-items:center}
-#cv{max-width:100%;max-height:100%;}
-video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+[hidden]{display:none!important}
+#stage{position:fixed;inset:0}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#stage.mirror video,#stage.mirror canvas{transform:scaleX(-1)}
+#stage canvas{pointer-events:none}
 .top{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;display:flex;flex-wrap:wrap;gap:6px;background:linear-gradient(#000c,#0000)}
 .top button,.top label{font:inherit;font-size:15px;min-height:40px;border:0;border-radius:10px;padding:0 12px;background:#ffffff26;color:#fff;display:inline-flex;align-items:center;gap:6px}
 .top button.on{background:var(--acc);color:#1b1600;font-weight:600}
@@ -25,7 +27,7 @@ video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #start button{font:600 20px system-ui;border:0;border-radius:14px;padding:16px 28px;background:var(--acc);color:#1b1600}
 #msg{margin-top:14px;font-size:15px;opacity:.9}
 </style></head><body>
-<div id="stage"><canvas id="cv"></canvas><video id="vid" playsinline muted></video></div>
+<div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="cv"></canvas></div>
 
 <div class="top">
   <button id="mHit" class="on">ท่าตี</button><button id="mDef">ท่ารับ</button>
@@ -142,7 +144,7 @@ function drawSkel(f){
   const tr=win(f.t-.4,f.t);ctx.strokeStyle='rgba(255,210,63,.6)';ctx.lineWidth=lw*.6;ctx.beginPath();tr.forEach((g,i)=>i?ctx.lineTo(...P(g,I.W)):ctx.moveTo(...P(g,I.W)));ctx.stroke();
 }
 
-let landmarker=null,lastVT=-1;
+let landmarker=null,lastVT=-1,lastTs=0;
 async function loadModel(){
   if(landmarker)return;$('#msg').textContent='กำลังโหลดโมเดล…';
   const fs=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
@@ -152,17 +154,18 @@ async function loadModel(){
 async function startCamera(){
   if(S.stream)S.stream.getTracks().forEach(t=>t.stop());
   S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:S.facing,width:{ideal:1280},height:{ideal:720}},audio:false});
-  vid.srcObject=S.stream;vid.loop=false;await vid.play();resetCoach();
+  vid.srcObject=S.stream;vid.loop=false;$('#stage').classList.toggle('mirror',S.facing==='user');await vid.play();resetCoach();
 }
 function loop(){
   if(!S.running)return;requestAnimationFrame(loop);
-  if(vid.readyState<2||vid.currentTime===lastVT)return;lastVT=vid.currentTime;
-  const W=vid.videoWidth,H=vid.videoHeight;if(cv.width!==W){cv.width=W;cv.height=H}
-  const now=performance.now()/1000;
-  ctx.save();if(S.stream&&S.facing==='user'){ctx.translate(W,0);ctx.scale(-1,1)}ctx.drawImage(vid,0,0,W,H);ctx.restore();
-  const r=landmarker.detectForVideo(vid,performance.now());
+  if(vid.readyState<2||!vid.videoWidth)return;
+  if(!S.stream){if(vid.currentTime===lastVT)return;lastVT=vid.currentTime}
+  const W=vid.videoWidth,H=vid.videoHeight;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+  const now=performance.now()/1000,ts=performance.now();if(ts<=lastTs)return;lastTs=ts;
+  ctx.clearRect(0,0,W,H);
+  let r;try{r=landmarker.detectForVideo(vid,ts)}catch(e){return}
   if(r.landmarks&&r.landmarks[0]){
-    let k=r.landmarks[0].map(p=>[p.x*W,p.y*H]);if(S.stream&&S.facing==='user')k=k.map(([x,y])=>[W-x,y]);
+    const k=r.landmarks[0].map(p=>[p.x*W,p.y*H]);
     push(now,k,r.landmarks[0].map(p=>p.visibility??1));drawSkel(C.buf[C.buf.length-1]);updateHit(now);
   }
   panel(now);
@@ -175,7 +178,7 @@ $('#go').onclick=async()=>{
 $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;speak(' ',true);
   try{await loadModel()}catch(x){$('#msg').textContent='โหลดโมเดลไม่สำเร็จ';return}
   if(S.stream){S.stream.getTracks().forEach(t=>t.stop());S.stream=null}
-  vid.srcObject=null;vid.src=URL.createObjectURL(f);vid.loop=true;await vid.play().catch(()=>{});
+  $('#stage').classList.remove('mirror');vid.srcObject=null;vid.src=URL.createObjectURL(f);vid.loop=true;await vid.play().catch(()=>{});
   resetCoach();$('#start').hidden=true;if(!S.running){S.running=true;loop()}};
 const setMode=m=>{S.mode=m;$('#mHit').classList.toggle('on',m==='hit');$('#mDef').classList.toggle('on',m==='def');C.card=null;C.pending=null};
 $('#mHit').onclick=()=>setMode('hit');$('#mDef').onclick=()=>setMode('def');
