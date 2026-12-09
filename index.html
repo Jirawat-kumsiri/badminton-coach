@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>โค้ชแบดสด</title>
+<style>
+:root{--court:#0f6b4f;--acc:#ffd23f;--good:#1f9d61;--warn:#e09400;--bad:#d64535}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 system-ui,-apple-system,"Noto Sans Thai",sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;display:grid;place-items:center}
+#cv{max-width:100%;max-height:100%;}
+video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.top{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;display:flex;flex-wrap:wrap;gap:6px;background:linear-gradient(#000c,#0000)}
+.top button,.top label{font:inherit;font-size:15px;min-height:40px;border:0;border-radius:10px;padding:0 12px;background:#ffffff26;color:#fff;display:inline-flex;align-items:center;gap:6px}
+.top button.on{background:var(--acc);color:#1b1600;font-weight:600}
+.top label input{position:absolute;opacity:0;width:1px;height:1px}
+#panel{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);display:grid;gap:6px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;background:#000b;border-radius:12px;padding:8px 12px;font-size:18px;border-left:6px solid #888}
+.row b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.good{border-color:var(--good)}.warn{border-color:var(--warn)}.bad{border-color:var(--bad)}
+.card{background:#000d;border-radius:14px;padding:10px 12px}
+.card h3{margin:0 0 6px;font-size:18px;color:var(--acc)}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:var(--court);padding:24px;text-align:center}
+#start h1{font-size:34px;margin:0 0 8px}#start p{max-width:30em;margin:0 auto 18px;opacity:.9}
+#start button{font:600 20px system-ui;border:0;border-radius:14px;padding:16px 28px;background:var(--acc);color:#1b1600}
+#msg{margin-top:14px;font-size:15px;opacity:.9}
+</style></head><body>
+<div id="stage"><canvas id="cv"></canvas><video id="vid" playsinline muted></video></div>
+
+<div class="top">
+  <button id="mHit" class="on">ท่าตี</button><button id="mDef">ท่ารับ</button>
+  <button id="hand">มือขวา</button><button id="flip">สลับกล้อง</button><button id="voice" class="on">เสียง: เปิด</button>
+  <label>คลิป<input id="file" type="file" accept="video/*"></label>
+</div>
+<div id="panel"></div>
+
+<div id="start"><div>
+  <h1>โค้ชแบดสด</h1>
+  <p>วางมือถือบนขาตั้งให้เห็นทั้งตัว ท่าตีตั้งกล้องด้านข้าง ท่ารับตั้งด้านหน้า แอปจะวาด skeleton และพูดเตือนเมื่อท่าเพี้ยน ทุกอย่างประมวลผลในเครื่อง</p>
+  <button id="go">เริ่มกล้อง</button>
+  <div id="msg"></div>
+</div></div>
+
+<script type="module">
+import {PoseLandmarker, FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const $=s=>document.querySelector(s);
+const vid=$('#vid'),cv=$('#cv'),ctx=cv.getContext('2d');
+const S={mode:'hit',hand:'R',facing:'environment',voice:true,stream:null,lm:null,running:false};
+const MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+/* ---------- geometry (BlazePose 33 points, image pixels) ---------- */
+const SIDE={R:{S:12,E:14,W:16,H:24,K:26,A:28,oS:11,oE:13,oW:15,oH:23,oK:25,oA:27},L:{S:11,E:13,W:15,H:23,K:25,A:27,oS:12,oE:14,oW:16,oH:24,oK:26,oA:28}};
+const EDGES=[[11,12],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[11,13],[13,15],[12,14],[14,16],[27,31],[28,32]];
+const P=(f,i)=>f.k[i];
+const mid=(f,a,b)=>[(f.k[a][0]+f.k[b][0])/2,(f.k[a][1]+f.k[b][1])/2];
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+function ang(f,a,b,c){const A=f.k[a],B=f.k[b],C=f.k[c],u=[A[0]-B[0],A[1]-B[1]],v=[C[0]-B[0],C[1]-B[1]];const d=Math.hypot(...u)*Math.hypot(...v)||1;return Math.acos(Math.max(-1,Math.min(1,(u[0]*v[0]+u[1]*v[1])/d)))*180/Math.PI}
+const pct=(a,p)=>{const s=a.filter(Number.isFinite).sort((x,y)=>x-y);return s.length?s[Math.min(s.length-1,Math.round(p*(s.length-1)))]:NaN};
+const st=(v,g,w,hi)=>!Number.isFinite(v)?'warn':hi?(v>=g?'good':v>=w?'warn':'bad'):(v<=g?'good':v<=w?'warn':'bad');
+
+/* ---------- coach ---------- */
+const C={buf:[],scales:null,lastScale:0,pending:null,lastRep:-9,card:null,cardUntil:0,reps:0};
+function resetCoach(){Object.assign(C,{buf:[],scales:null,lastScale:0,pending:null,lastRep:-9,card:null,cardUntil:0,reps:0})}
+function push(t,k,v){C.buf.push({t,k,v});while(C.buf.length&&t-C.buf[0].t>4)C.buf.shift();if(t-C.lastScale>.5){C.lastScale=t;scales()}}
+function scales(){const I=SIDE[S.hand],F=C.buf;if(F.length<5)return;C.scales={
+  arm:pct(F.map(f=>dist(P(f,I.S),P(f,I.E))+dist(P(f,I.E),P(f,I.W))),.9),upper:pct(F.map(f=>dist(P(f,I.S),P(f,I.E))),.9),
+  torso:pct(F.map(f=>dist(mid(f,11,12),mid(f,23,24))),.5),leg:pct(F.map(f=>dist(P(f,I.H),P(f,I.K))+dist(P(f,I.K),P(f,I.A))),.9)}}
+const win=(a,b)=>C.buf.filter(f=>f.t>=a&&f.t<=b);
+
+function cues(){
+  if(!C.buf.length||!C.scales)return[{th:'ยืนให้เห็นทั้งตัวในกล้อง',s:'warn',say:'ถอยออกไปให้เห็นทั้งตัว'}];
+  const f=C.buf[C.buf.length-1],I=SIDE[S.hand],s=C.scales,out=[];
+  if(S.mode==='def'){
+    const knee=(ang(f,23,25,27)+ang(f,24,26,28))/2;
+    out.push({th:'ย่อเข่า',val:`${knee.toFixed(0)}°`,s:st(knee,150,162,0),say:'ย่อเข่า'});
+    const hh=(mid(f,23,24)[1]-P(f,I.W)[1])/s.torso;
+    out.push({th:hh>=.25?'ไม้อยู่ข้างหน้า':'ยกไม้ขึ้น',val:hh>=.25?'เอว–อก':'ต่ำ',s:st(hh,.25,0,1),say:'ยกไม้ขึ้น'});
+    const rec=win(f.t-.6,f.t);let e=-1;for(let i=1;i<rec.length;i++){const sp=dist(P(rec[i],I.W),P(rec[i-1],I.W))/s.arm/Math.max(.001,rec[i].t-rec[i-1].t);if(sp>2)e=Math.max(e,ang(rec[i],I.S,I.E,I.W))}
+    if(e>0)out.push({th:e<=145?'วงสวิงกระชับ':'วงสั้นลง งอศอก',val:`${e.toFixed(0)}°`,s:st(e,145,160,0),say:'วงสั้นลง'});
+    const wd=dist(P(f,27),P(f,28))/(dist(P(f,11),P(f,12))||1);
+    out.push({th:'เท้ากว้าง',val:`${wd.toFixed(1)}×ไหล่`,s:st(wd,1.3,1.05,1),say:'แยกเท้ากว้างขึ้น'});
+  }else{
+    const reach=(P(f,I.S)[1]-P(f,I.W)[1])/s.arm,e=ang(f,I.S,I.E,I.W);
+    if(reach>0&&e<110){
+      const drop=Math.asin(Math.max(-1,Math.min(1,(P(f,I.E)[1]-P(f,I.S)[1])/s.upper)))*180/Math.PI;
+      out.push({th:drop<=12?'ศอกสูงดี':'ยกศอกขึ้น',val:`${drop.toFixed(0)}° ใต้ไหล่`,s:st(drop,12,25,0),say:'ยกศอก'});
+      const kn=ang(f,I.H,I.K,I.A);out.push({th:'เข่าหลัง',val:`${kn.toFixed(0)}°`,s:st(kn,150,165,0),say:'ย่อเข่าหลัง'});
+    }else out.push({th:'พร้อมตี ยกไม้ไว้หลังหัว',s:'warn'});
+  }
+  return out;
+}
+
+function updateHit(now){
+  if(S.mode!=='hit'||!C.scales)return;const I=SIDE[S.hand],s=C.scales,F=C.buf;
+  const reach=f=>(P(f,I.S)[1]-P(f,I.W)[1])/s.arm,elb=f=>ang(f,I.S,I.E,I.W);
+  if(C.pending===null){
+    const cand=F.filter(f=>f.t<=now-.4);if(!cand.length)return;const c=cand[cand.length-1];
+    const around=win(c.t-.4,now);if(reach(c)>.35&&around.every(g=>reach(g)<=reach(c))&&c.t-C.lastRep>.8)C.pending=c;
+    return;
+  }
+  if(now-C.pending.t<1)return;
+  const c=C.pending;C.pending=null;C.lastRep=c.t;C.reps++;
+  const near=win(c.t-.25,c.t+.1),ext=near.reduce((b,g)=>elb(g)>elb(b)?g:b,c);
+  let prep=win(c.t-1,c.t-.15);const ck=prep.filter(g=>P(g,I.W)[1]<P(g,I.S)[1]&&elb(g)<110);if(ck.length)prep=ck;if(!prep.length)prep=[c];
+  const drop=pct(prep.map(g=>Math.asin(Math.max(-1,Math.min(1,(P(g,I.E)[1]-P(g,I.S)[1])/s.upper)))*180/Math.PI),.5);
+  const knee=Math.min(...(win(c.t-1,c.t).map(g=>ang(g,I.H,I.K,I.A))),180);
+  const aft=win(c.t+.01,c.t+1);const low=Math.max(...aft.map(g=>(P(g,I.W)[1]-P(g,I.S)[1])/s.torso),-9);
+  const step=Math.max(0,...aft.map(g=>dist(P(g,I.A),P(c,I.A))/s.leg));
+  const r=reach(c),ec=elb(c),ex=reach(ext);
+  const items=[
+    {th:'จุดกระทบสูง',val:`${(r*100).toFixed(0)}%`,s:st(r,.75,.55,1),say:'เอื้อมตีให้สูงขึ้น'},
+    {th:'ศอกตอนกระทบ',val:`${ec.toFixed(0)}°`,s:st(ec,150,130,1),say:'เหยียดแขนให้สุด'},
+    {th:'เหยียดสุดเหนือหัว',val:`${(ex*100).toFixed(0)}%`,s:st(ex,.7,.45,1),say:'เหยียดขึ้นบน อย่าดันไปข้างหน้า'},
+    {th:'ศอกตอนเตรียม',val:`${drop.toFixed(0)}° ใต้ไหล่`,s:st(drop,12,25,0),say:'ยกศอกขึ้นตอนเตรียม'},
+    {th:'ย่อเข่าหลัง',val:`${knee.toFixed(0)}°`,s:st(knee,150,165,0),say:'ย่อเข่าหลัง'},
+    {th:'ส่งไม้หลังตี',val:low>=.9?'ถึงสะโพก':low>=.4?'ระดับอก':'ค้าง',s:st(low,.9,.4,1),say:'ส่งไม้ลงให้สุด'},
+    {th:'ก้าวเท้าตาม',val:`${(step*100).toFixed(0)}%`,s:st(step,.35,.2,1),say:'ก้าวเท้าตาม'}];
+  C.card=items;C.cardUntil=now+3.5;
+  const worst=items.find(i=>i.s==='bad')||items.find(i=>i.s==='warn');
+  speak(worst?worst.say:'ดีมาก',true);
+}
+
+/* ---------- voice ---------- */
+let lastSay=0,badSince={};
+function speak(text,force){if(!S.voice||!('speechSynthesis' in window))return;const t=performance.now();if(!force&&t-lastSay<3000)return;lastSay=t;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='th-TH';u.rate=1.1;speechSynthesis.speak(u)}
+function voiceLive(rows,now){if(S.mode!=='def')return;for(const r of rows){if(r.s==='bad'&&r.say){badSince[r.say]??=now;if(now-badSince[r.say]>1.5){speak(r.say);badSince[r.say]=now}}else if(r.say)delete badSince[r.say]}}
+
+/* ---------- UI ---------- */
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let lastPanel=0;
+function panel(now){
+  if(now-lastPanel<.15)return;lastPanel=now;
+  const head=S.mode==='hit'?`ตีแล้ว ${C.reps} ครั้ง`:'';
+  if(S.mode==='hit'&&C.card&&now<C.cardUntil){$('#panel').innerHTML=`<div class="card"><h3>ครั้งที่ ${C.reps}</h3>${C.card.map(r=>`<div class="row ${r.s}"><span>${esc(r.th)}</span><b>${esc(r.val)}</b></div>`).join('')}</div>`;return}
+  const rows=cues();voiceLive(rows,now);
+  $('#panel').innerHTML=(head?`<div class="row"><span>${head}</span></div>`:'')+rows.map(r=>`<div class="row ${r.s}"><span>${esc(r.th)}</span><b>${esc(r.val??'')}</b></div>`).join('');
+}
+function drawSkel(f){
+  const I=SIDE[S.hand],lw=Math.max(3,cv.width/180),rk=new Set([I.S+'-'+I.E,I.E+'-'+I.W]);
+  ctx.lineCap='round';
+  for(const [a,b] of EDGES){if(f.v[a]<.4||f.v[b]<.4)continue;ctx.strokeStyle=rk.has(a+'-'+b)?'#ffd23f':'#fff';ctx.lineWidth=lw;ctx.beginPath();ctx.moveTo(...f.k[a]);ctx.lineTo(...f.k[b]);ctx.stroke()}
+  const tr=win(f.t-.4,f.t);ctx.strokeStyle='rgba(255,210,63,.6)';ctx.lineWidth=lw*.6;ctx.beginPath();tr.forEach((g,i)=>i?ctx.lineTo(...P(g,I.W)):ctx.moveTo(...P(g,I.W)));ctx.stroke();
+}
+
+let landmarker=null,lastVT=-1;
+async function loadModel(){
+  if(landmarker)return;$('#msg').textContent='กำลังโหลดโมเดล…';
+  const fs=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numPoses:1});
+  try{landmarker=await PoseLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){landmarker=await PoseLandmarker.createFromOptions(fs,opts('CPU'))}
+}
+async function startCamera(){
+  if(S.stream)S.stream.getTracks().forEach(t=>t.stop());
+  S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:S.facing,width:{ideal:1280},height:{ideal:720}},audio:false});
+  vid.srcObject=S.stream;vid.loop=false;await vid.play();resetCoach();
+}
+function loop(){
+  if(!S.running)return;requestAnimationFrame(loop);
+  if(vid.readyState<2||vid.currentTime===lastVT)return;lastVT=vid.currentTime;
+  const W=vid.videoWidth,H=vid.videoHeight;if(cv.width!==W){cv.width=W;cv.height=H}
+  const now=performance.now()/1000;
+  ctx.save();if(S.stream&&S.facing==='user'){ctx.translate(W,0);ctx.scale(-1,1)}ctx.drawImage(vid,0,0,W,H);ctx.restore();
+  const r=landmarker.detectForVideo(vid,performance.now());
+  if(r.landmarks&&r.landmarks[0]){
+    let k=r.landmarks[0].map(p=>[p.x*W,p.y*H]);if(S.stream&&S.facing==='user')k=k.map(([x,y])=>[W-x,y]);
+    push(now,k,r.landmarks[0].map(p=>p.visibility??1));drawSkel(C.buf[C.buf.length-1]);updateHit(now);
+  }
+  panel(now);
+}
+$('#go').onclick=async()=>{
+  speak(' ',true);
+  try{await loadModel();$('#msg').textContent='กำลังเปิดกล้อง…';await startCamera();$('#start').hidden=true;S.running=true;loop()}
+  catch(e){$('#msg').textContent='เปิดไม่สำเร็จ: '+(e&&e.name==='NotAllowedError'?'ยังไม่ได้อนุญาตกล้อง':e&&e.message||e)+' · หน้านี้ต้องเปิดผ่าน https'}
+};
+$('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;speak(' ',true);
+  try{await loadModel()}catch(x){$('#msg').textContent='โหลดโมเดลไม่สำเร็จ';return}
+  if(S.stream){S.stream.getTracks().forEach(t=>t.stop());S.stream=null}
+  vid.srcObject=null;vid.src=URL.createObjectURL(f);vid.loop=true;await vid.play().catch(()=>{});
+  resetCoach();$('#start').hidden=true;if(!S.running){S.running=true;loop()}};
+const setMode=m=>{S.mode=m;$('#mHit').classList.toggle('on',m==='hit');$('#mDef').classList.toggle('on',m==='def');C.card=null;C.pending=null};
+$('#mHit').onclick=()=>setMode('hit');$('#mDef').onclick=()=>setMode('def');
+$('#hand').onclick=()=>{S.hand=S.hand==='R'?'L':'R';$('#hand').textContent=S.hand==='R'?'มือขวา':'มือซ้าย';scales()};
+$('#flip').onclick=async()=>{S.facing=S.facing==='user'?'environment':'user';if(S.stream)await startCamera().catch(()=>{})};
+$('#voice').onclick=()=>{S.voice=!S.voice;$('#voice').classList.toggle('on',S.voice);$('#voice').textContent=S.voice?'เสียง: เปิด':'เสียง: ปิด';if(S.voice)speak('เปิดเสียงแล้ว',true)};
+</script>
+</body></html>
